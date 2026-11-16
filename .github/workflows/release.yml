@@ -1,0 +1,145 @@
+name: Release (reusable)
+
+# Opens a DRAFT release when an integration's manifest.json version changes.
+# Called from each integration repo's .github/workflows/release.yaml; see the
+# README for the caller.
+#
+# manifest.json is the single source of truth for the version: it is bumped by
+# hand in its own PR, and the tag is derived from it. Nothing here writes to a
+# tracked file, commits, or moves a tag.
+#
+# The tag itself is NOT created here. A draft release stores its tag name and
+# target and only creates the tag when the release is published, so tagging and
+# publishing happen as one deliberate act:
+#
+#   * There is no window in which a tag points at a tree whose manifest
+#     disagrees with it, so HACS (which installs the tree at the tag) always
+#     sees a matching version.
+#   * Abandoning a release costs nothing: delete the draft. There is no orphan
+#     tag to clean up.
+#
+# `--target "$GITHUB_SHA"` is load-bearing. A branch target is resolved when the
+# release is PUBLISHED, so anything merged between drafting and publishing would
+# move the tag to a later commit. Pinning to the SHA that carried the bump
+# prevents that. In a reusable workflow GITHUB_SHA and the token are the
+# caller's, which is what we want.
+
+on:
+  workflow_call:
+    inputs:
+      manifest:
+        description: Path to manifest.json. Default is the single custom_components/*/manifest.json.
+        type: string
+        default: ""
+
+jobs:
+  draft:
+    name: Draft release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Full history, so the notes step can find the version-bump commit
+          # under the merge commit.
+          fetch-depth: 0
+
+      - name: Find the manifest
+        id: m
+        env:
+          MANIFEST: ${{ inputs.manifest }}
+        run: |
+          if [ -z "$MANIFEST" ]; then
+            shopt -s nullglob
+            found=(custom_components/*/manifest.json)
+            if [ "${#found[@]}" -ne 1 ]; then
+              echo "Expected exactly one custom_components/*/manifest.json, found ${#found[@]}; pass 'manifest'." >&2
+              exit 1
+            fi
+            MANIFEST=${found[0]}
+          fi
+          echo "path=$MANIFEST" >> "$GITHUB_OUTPUT"
+
+      - name: Read version from manifest
+        id: v
+        env:
+          MANIFEST: ${{ steps.m.outputs.path }}
+        run: |
+          version=$(jq -er .version "$MANIFEST")
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # Anything but a plain X.Y.Z (1.0.0rc1, 1.0.0b2, ...) is drafted as a
+          # pre-release, so HACS offers it only to users who opt into betas.
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Take the title and notes from the version-bump commit
+        id: notes
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          MANIFEST: ${{ steps.m.outputs.path }}
+        run: |
+          # The bump commit is the newest non-merge commit that touched the
+          # manifest. Its body (minus trailers like Co-Authored-By) goes above
+          # GitHub's generated "What's Changed" list. A subject of the form
+          # "Release <version>: <Name>" titles the draft "<Name>". The title
+          # carries no version: HACS shows a release as "<tag> - <title>", so a
+          # versioned title would read "v1.2.0 - v1.2.0 Name". Any other subject
+          # leaves the title empty, and GitHub shows the tag. Commit with
+          # `git commit -F <file>` so `#` headings in the body survive.
+          bump=$(git log -1 --no-merges --format=%H -- "$MANIFEST")
+          subject=$(git log -1 --format=%s "$bump")
+          notes="$RUNNER_TEMP/release-notes.md"
+          git log -1 --format=%b "$bump" | python3 -c '
+          import re, sys
+          paras = re.split(r"\n\s*\n", sys.stdin.read().strip())
+          trailer = re.compile(r"^[A-Za-z][A-Za-z0-9-]*: .+$")
+          if paras and all(trailer.match(l) for l in paras[-1].splitlines()):
+              paras.pop()
+          body = "\n\n".join(paras).strip()
+          sys.stdout.write(body + "\n" if body else "")
+          ' > "$notes"
+          title=""
+          shopt -s nocasematch
+          re="^(chore: *)?release +v?${VERSION//./\\.}: *(.+)$"
+          if [[ "$subject" =~ $re ]]; then
+            title="${BASH_REMATCH[2]}"
+          fi
+          echo "title=$title" >> "$GITHUB_OUTPUT"
+          echo "file=$notes" >> "$GITHUB_OUTPUT"
+
+      - name: Open a draft release pinned to this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.v.outputs.tag }}
+          PRERELEASE: ${{ steps.v.outputs.prerelease }}
+          TITLE: ${{ steps.notes.outputs.title }}
+          NOTES: ${{ steps.notes.outputs.file }}
+        run: |
+          # Idempotent: this also fires on manifest edits that don't touch the
+          # version (and on manual dispatch), and GitHub will happily create
+          # duplicate drafts sharing one tag name, so bail if this version
+          # already has a draft or a published release.
+          #
+          # Deliberately `release list` and not `release view "$TAG"`: a draft
+          # has no git tag until it is published, and the "get release by tag"
+          # API is documented only for published releases.
+          if gh release list --limit 100 --json tagName --jq '.[].tagName' \
+               | grep -qxF "$TAG"; then
+            echo "$TAG already has a release or draft - nothing to do."
+            exit 0
+          fi
+          flags=()
+          if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
+          if [ -n "$TITLE" ]; then flags+=(--title "$TITLE"); fi
+          # With --generate-notes, gh puts our notes first and GitHub's list after.
+          if [ -s "$NOTES" ]; then flags+=(--notes-file "$NOTES"); fi
+          gh release create "$TAG" \
+            --draft "${flags[@]}" \
+            --target "$GITHUB_SHA" \
+            --generate-notes
+          echo "Drafted $TAG at $GITHUB_SHA - edit the notes and publish when ready."

@@ -1,0 +1,16 @@
+version: 2
+
+# Keeps the actions used by the shared workflows current (actions/checkout,
+# actions/setup-python). A bump here needs a new ha-workflows tag before the
+# integration repos pick it up.
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]
