@@ -38,8 +38,10 @@ jobs:
 
 Bump the version in `manifest.json` in its own PR. The bump commit's subject
 `Release <version>: <Name>` titles the draft `<Name>`, and its body becomes the
-notes, above GitHub's generated "What's Changed" list (trailers such as
-Co-Authored-By are stripped). Commit with `git commit -F <file>` so `#` headings
+notes, above GitHub's generated "What's Changed" list. Trailing trailers git and
+our tooling add (Co-Authored-By, Signed-off-by, Claude-Session and the like) are
+stripped; any other closing `Key: value` line, such as "Upgrade: restart Home
+Assistant", stays in the notes. Commit with `git commit -F <file>` so `#` headings
 survive. The title deliberately carries no version: HACS shows a release as
 `<tag> - <title>`. Any other subject gives an untitled draft, which GitHub shows
 as the tag. A version that isn't plain `X.Y.Z` is drafted as a pre-release.
