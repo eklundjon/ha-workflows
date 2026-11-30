@@ -68,6 +68,7 @@ jobs:
     #   min-python: "3.13"
     #   min-phacc: "pytest-homeassistant-custom-component==0.13.236"
     #   latest-python: "3.14"
+    #   check-min-version: true
 ```
 
 It expects `requirements_test.txt` (test tools, with a pinned `ruff==` line,
@@ -75,6 +76,15 @@ which the lint job installs), `requirements_ha_latest.txt` (the PHACC pin for
 "HA latest", kept current by the repo's Dependabot) and a single
 `custom_components/<domain>/` package. Repo-specific jobs, such as a card's JS
 tests, go in the caller next to the `test:` job.
+
+The minimum job fails unless the Home Assistant that `min-phacc` installs
+matches `hacs.json`'s `homeassistant` to the year.month, since the two are
+edited separately and the job is only worth having if it tests what users are
+told they need. Set `check-min-version: false` to skip it; it also skips itself
+when there's no `hacs.json` or no `homeassistant` key in it.
+
+Jobs run with a read-only token and time out after 10 (lint) or 30 (pytest)
+minutes, rather than GitHub's default of six hours.
 
 Note that checks from a reusable workflow are named `<caller job> / <job>`, so
 with the caller above the required status checks are `test / ruff`,
