@@ -5,6 +5,8 @@ name: Test (reusable)
 # .github/workflows/test.yml; see the README for the caller. Repo-specific jobs
 # (e.g. a card's JS tests) stay in the caller next to the `uses:` job.
 #
+# Jobs ask only for read access; the caller's token is never used to write.
+#
 # Expects in the caller repo:
 #   requirements_test.txt      test tools, with a pinned `ruff==` line
 #   requirements_ha_latest.txt the PHACC pin for "HA latest" (Dependabot keeps it current)
@@ -32,11 +34,18 @@ on:
         description: Python for the "HA latest" job. Keep it equal to the caller's .python-version.
         type: string
         default: "3.14"
+      check-min-version:
+        description: Fail the minimum job unless the Home Assistant it installed matches hacs.json's "homeassistant" (year.month).
+        type: boolean
+        default: true
 
 jobs:
   lint:
     name: ruff
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -59,6 +68,11 @@ jobs:
   pytest:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    # A hung test (an unmocked socket, say) would otherwise run for GitHub's
+    # default of six hours.
+    timeout-minutes: 30
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -69,9 +83,11 @@ jobs:
           - name: ${{ inputs.min-name }}
             python: ${{ inputs.min-python }}
             phacc: ${{ inputs.min-phacc }}
+            minimum: true
           - name: "HA latest"
             python: ${{ inputs.latest-python }}
             phacc: "-r requirements_ha_latest.txt"
+            minimum: false
     steps:
       - uses: actions/checkout@v7
 
@@ -88,6 +104,30 @@ jobs:
           # then adds the test tools without upgrading it.
           pip install $PHACC
           pip install -r requirements_test.txt
+
+      - name: Check the minimum against hacs.json
+        if: matrix.minimum && inputs.check-min-version
+        run: |
+          # The minimum job is only meaningful if it tests the version users are
+          # told they need. min-phacc and hacs.json are edited separately, so
+          # compare them: year.month must match (the patch release can differ).
+          if [ ! -f hacs.json ]; then
+            echo "::notice::No hacs.json; skipping the minimum-version check."
+            exit 0
+          fi
+          python - <<'PY'
+          import json, sys
+          from homeassistant.const import __version__ as installed
+          declared = json.load(open("hacs.json")).get("homeassistant")
+          if not declared:
+              print("::notice::hacs.json has no homeassistant key; skipping the minimum-version check.")
+              sys.exit(0)
+          if declared.split(".")[:2] != installed.split(".")[:2]:
+              print(f"::error::hacs.json declares Home Assistant {declared}, but the minimum job "
+                    f"installed {installed}. Make min-phacc and hacs.json agree.")
+              sys.exit(1)
+          print(f"hacs.json {declared} matches installed {installed}.")
+          PY
 
       - name: Find the integration package
         id: pkg

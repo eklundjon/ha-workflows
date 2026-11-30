@@ -38,8 +38,10 @@ jobs:
 
 Bump the version in `manifest.json` in its own PR. The bump commit's subject
 `Release <version>: <Name>` titles the draft `<Name>`, and its body becomes the
-notes, above GitHub's generated "What's Changed" list (trailers such as
-Co-Authored-By are stripped). Commit with `git commit -F <file>` so `#` headings
+notes, above GitHub's generated "What's Changed" list. Trailing trailers git and
+our tooling add (Co-Authored-By, Signed-off-by, Claude-Session and the like) are
+stripped; any other closing `Key: value` line, such as "Upgrade: restart Home
+Assistant", stays in the notes. Commit with `git commit -F <file>` so `#` headings
 survive. The title deliberately carries no version: HACS shows a release as
 `<tag> - <title>`. Any other subject gives an untitled draft, which GitHub shows
 as the tag. A version that isn't plain `X.Y.Z` is drafted as a pre-release.
@@ -66,6 +68,7 @@ jobs:
     #   min-python: "3.13"
     #   min-phacc: "pytest-homeassistant-custom-component==0.13.236"
     #   latest-python: "3.14"
+    #   check-min-version: true
 ```
 
 It expects `requirements_test.txt` (test tools, with a pinned `ruff==` line,
@@ -73,6 +76,15 @@ which the lint job installs), `requirements_ha_latest.txt` (the PHACC pin for
 "HA latest", kept current by the repo's Dependabot) and a single
 `custom_components/<domain>/` package. Repo-specific jobs, such as a card's JS
 tests, go in the caller next to the `test:` job.
+
+The minimum job fails unless the Home Assistant that `min-phacc` installs
+matches `hacs.json`'s `homeassistant` to the year.month, since the two are
+edited separately and the job is only worth having if it tests what users are
+told they need. Set `check-min-version: false` to skip it; it also skips itself
+when there's no `hacs.json` or no `homeassistant` key in it.
+
+Jobs run with a read-only token and time out after 10 (lint) or 30 (pytest)
+minutes, rather than GitHub's default of six hours.
 
 Note that checks from a reusable workflow are named `<caller job> / <job>`, so
 with the caller above the required status checks are `test / ruff`,

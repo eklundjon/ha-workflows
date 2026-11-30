@@ -36,6 +36,7 @@ jobs:
   draft:
     name: Draft release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
@@ -84,7 +85,7 @@ jobs:
           MANIFEST: ${{ steps.m.outputs.path }}
         run: |
           # The bump commit is the newest non-merge commit that touched the
-          # manifest. Its body (minus trailers like Co-Authored-By) goes above
+          # manifest. Its body (minus trailing Co-Authored-By-style trailers) goes above
           # GitHub's generated "What's Changed" list. A subject of the form
           # "Release <version>: <Name>" titles the draft "<Name>". The title
           # carries no version: HACS shows a release as "<tag> - <title>", so a
@@ -96,11 +97,18 @@ jobs:
           notes="$RUNNER_TEMP/release-notes.md"
           git log -1 --format=%b "$bump" | python3 -c '
           import re, sys
-          paras = re.split(r"\n\s*\n", sys.stdin.read().strip())
-          trailer = re.compile(r"^[A-Za-z][A-Za-z0-9-]*: .+$")
-          if paras and all(trailer.match(l) for l in paras[-1].splitlines()):
-              paras.pop()
-          body = "\n\n".join(paras).strip()
+          # Strip only the trailers git and our tooling add. Notes that end on a
+          # line like "Upgrade: restart Home Assistant" have the same shape, and
+          # matching any "Key: value" paragraph silently dropped them.
+          known = re.compile(
+              r"^(Co-authored-by|Signed-off-by|Reviewed-by|Acked-by|Tested-by|Reported-by"
+              r"|Suggested-by|Helped-by|Claude-Session|Change-Id): .+$",
+              re.IGNORECASE,
+          )
+          lines = sys.stdin.read().rstrip().splitlines()
+          while lines and (not lines[-1].strip() or known.match(lines[-1])):
+              lines.pop()
+          body = "\n".join(lines).strip()
           sys.stdout.write(body + "\n" if body else "")
           ' > "$notes"
           title=""
