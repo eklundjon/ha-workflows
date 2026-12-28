@@ -103,6 +103,14 @@ jobs:
           # Pin PHACC (and therefore Home Assistant) first; requirements_test
           # then adds the test tools without upgrading it.
           pip install $PHACC
+          # Home Assistant pins its transitive dependencies in a constraints file
+          # rather than in its package metadata, so a plain pip install takes the
+          # newest of each (habluetooth 10.0.0 broke the test plugin that way).
+          # Install again under the file this Home Assistant shipped with. It
+          # isn't applied to requirements_test.txt, where a caller may pin an
+          # integration's own requirement to an older version on purpose.
+          constraints=$(python -c 'from importlib.util import find_spec; print(find_spec("homeassistant").submodule_search_locations[0])')/package_constraints.txt
+          pip install -c "$constraints" $PHACC
           pip install -r requirements_test.txt
 
       - name: Check the minimum against hacs.json

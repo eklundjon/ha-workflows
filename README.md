@@ -77,6 +77,22 @@ which the lint job installs), `requirements_ha_latest.txt` (the PHACC pin for
 `custom_components/<domain>/` package. Repo-specific jobs, such as a card's JS
 tests, go in the caller next to the `test:` job.
 
+Both pytest jobs install the HA test package a second time under
+`package_constraints.txt`, the file the installed Home Assistant ships with. HA
+pins its transitive dependencies there rather than in its package metadata, so a
+plain `pip install` ignores those pins and takes the newest of everything. That
+works until it doesn't: habluetooth 10.0.0 removed a function the test plugin
+patches, and every "HA latest" job without its own habluetooth pin broke at
+once, Bluetooth or not. The constraints aren't applied to
+`requirements_test.txt`, so a caller can still pin its own requirement to an
+older version. A local venv needs the same step:
+
+```bash
+pip install -r requirements_ha_latest.txt
+pip install -r requirements_ha_latest.txt -c "$(python -c 'from importlib.util import find_spec; print(find_spec("homeassistant").submodule_search_locations[0])')/package_constraints.txt"
+pip install -r requirements_test.txt
+```
+
 The minimum job fails unless the Home Assistant that `min-phacc` installs
 matches `hacs.json`'s `homeassistant` to the year.month, since the two are
 edited separately and the job is only worth having if it tests what users are
